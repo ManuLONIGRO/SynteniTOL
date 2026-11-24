@@ -7,6 +7,7 @@ process build_dataframe {
     path map_genes_to_tsv_script
     output:
     path "dataframe.tsv", emit: dataframe_tsv
+    path "all_hits.tsv", emit: all_hits_tsv
 
     script:
     """
@@ -16,6 +17,7 @@ process build_dataframe {
       --genomes_dir "${genomes_dir}" \
       --mappings_file "${mappings_file}" \
       --results_dir results_dir \
-      --out_tsv dataframe.tsv
+      --out_tsv dataframe.tsv \
+      --out_all_hits_tsv all_hits.tsv
     """
 }

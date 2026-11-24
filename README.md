@@ -80,6 +80,8 @@ results/run_timestamp/
 ├── itol_taxonomy_phylum.txt     # iTOL taxonomic info file: Phylums
 ├── tree_timestamp.nwk           # Phylogenetic tree
 ├── formatted_headers.fasta      # header format: protein_id|specie_name|strain|isolate
+├── dataframe.tsv                # one selected COG hit per locus (minimum e-value)
+├── all_hits.tsv                 # all mapped COG hits before locus selection
 ├── genomes_deduplicated.tsv     # Audit of the deduplicated genomes (one row per assembly)
 ├── run_command.txt             # Reproducibility record
 ├── timeline.html               # Nextflow execution timeline
@@ -359,4 +361,3 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 **Email:** lonigromanuel@gmail.com
 
 For questions, issues, or feature requests, please open an issue on the project repository.
-

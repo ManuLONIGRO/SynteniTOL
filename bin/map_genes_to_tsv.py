@@ -29,9 +29,17 @@ def parse_args():
     parser.add_argument("--mappings_file", required=True)
     parser.add_argument("--results_dir", required=True)
     parser.add_argument("--out_tsv", required=True)
+    parser.add_argument(
+        "--out_all_hits_tsv",
+        required=False,
+        help="Optional TSV containing every mapped COG hit before locus selection",
+    )
     return parser.parse_args()
 
-def load_mappings(mappings_file: str) -> Tuple[Dict[str, str], Dict[str, int], Dict[str, int], Dict[str, str], Dict[str, str], Dict[str, float]]:
+def load_mappings(
+    mappings_file: str,
+    all_hits_tsv: str = None,
+) -> Tuple[Dict[str, str], Dict[str, int], Dict[str, int], Dict[str, str], Dict[str, str], Dict[str, float]]:
     id_to_locus: Dict[str, str] = {}
     locus_to_length: Dict[str, int] = {}
     locus_to_aligned: Dict[str, int] = {}
@@ -39,6 +47,7 @@ def load_mappings(mappings_file: str) -> Tuple[Dict[str, str], Dict[str, int], D
     locus_to_gene: Dict[str, str] = {}
     locus_to_acc: Dict[str, float] = {}
 
+    all_hits = []
     with open(mappings_file) as fh:
         for line in fh:
             line = line.strip()
@@ -51,37 +60,74 @@ def load_mappings(mappings_file: str) -> Tuple[Dict[str, str], Dict[str, int], D
                 fields = right.split("\t")
                 locus_tag = fields[0]
                 id_to_locus[seq_id] = locus_tag
-                # Parse metrics if present
+                metrics = {
+                    "length": 0,
+                    "aligned": 0,
+                    "evalue": None,
+                    "gene": "NA",
+                    "acc": None,
+                }
                 for field in fields[1:]:
                     if field.startswith("len="):
                         try:
-                            locus_to_length[locus_tag] = int(field.split("=", 1)[1])
+                            metrics["length"] = int(field.split("=", 1)[1])
                         except Exception:
                             pass
                     elif field.startswith("aligned="):
                         try:
-                            locus_to_aligned[locus_tag] = int(field.split("=", 1)[1])
+                            metrics["aligned"] = int(field.split("=", 1)[1])
                         except Exception:
                             pass
                     elif field.startswith("evalue="):
                         try:
-                            locus_to_evalue[locus_tag] = field.split("=", 1)[1]
+                            metrics["evalue"] = float(field.split("=", 1)[1])
                         except Exception:
                             pass
                     elif field.startswith("cog="):
-                        try:
-                            locus_to_gene[locus_tag] = field.split("=", 1)[1]
-                        except Exception:
-                            pass
+                        metrics["gene"] = field.split("=", 1)[1]
                     elif field.startswith("hmmsearch_acc="):
                         try:
-                            locus_to_acc[locus_tag] = float(field.split("=", 1)[1])
+                            metrics["acc"] = float(field.split("=", 1)[1])
                         except Exception:
                             pass
-                    
+
+                if metrics["evalue"] is None:
+                    continue
+                all_hits.append((seq_id, locus_tag, metrics.copy()))
+
+                current_evalue = locus_to_evalue.get(locus_tag)
+                current_key = (
+                    float(current_evalue) if current_evalue is not None else float("inf"),
+                    -(locus_to_acc.get(locus_tag, float("-inf"))),
+                    -(locus_to_aligned.get(locus_tag, 0)),
+                    locus_to_gene.get(locus_tag, "NA"),
+                )
+                candidate_key = (
+                    metrics["evalue"],
+                    -(metrics["acc"] if metrics["acc"] is not None else float("-inf")),
+                    -metrics["aligned"],
+                    metrics["gene"],
+                )
+                if candidate_key < current_key:
+                    locus_to_length[locus_tag] = metrics["length"]
+                    locus_to_aligned[locus_tag] = metrics["aligned"]
+                    locus_to_evalue[locus_tag] = str(metrics["evalue"])
+                    locus_to_gene[locus_tag] = metrics["gene"]
+                    if metrics["acc"] is not None:
+                        locus_to_acc[locus_tag] = metrics["acc"]
             except ValueError:
                 # line not conforming; skip
                 continue
+
+    if all_hits_tsv:
+        with open(all_hits_tsv, "w") as out:
+            out.write("protein_id\tlocus_tag\tgene\tevalue\tlength\taligned\tacc\n")
+            for seq_id, locus_tag, metrics in all_hits:
+                out.write(
+                    f"{seq_id}\t{locus_tag}\t{metrics['gene']}\t{metrics['evalue']}\t"
+                    f"{metrics['length']}\t{metrics['aligned']}\t"
+                    f"{metrics['acc'] if metrics['acc'] is not None else 'NA'}\n"
+                )
 
     return id_to_locus, locus_to_length, locus_to_aligned, locus_to_evalue, locus_to_gene, locus_to_acc
 
@@ -203,7 +249,9 @@ def build_dataframe(genomes_dir: str,
 
 def main():
     args = parse_args()
-    id_to_locus, locus_to_length, locus_to_aligned, locus_to_evalue, locus_to_gene, locus_to_acc = load_mappings(args.mappings_file)
+    id_to_locus, locus_to_length, locus_to_aligned, locus_to_evalue, locus_to_gene, locus_to_acc = load_mappings(
+        args.mappings_file, args.out_all_hits_tsv
+    )
     
     os.makedirs(os.path.dirname(args.out_tsv) or ".", exist_ok=True)
     build_dataframe(
@@ -220,5 +268,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-
 
