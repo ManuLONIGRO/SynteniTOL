@@ -1,4 +1,4 @@
-# SynteniToL
+# SynteniTOL
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Docker Image](https://img.shields.io/badge/Docker-manulonigro%2Fsyntenitol:latest-blue)](https://hub.docker.com/r/manulonigro/syntenitol)
@@ -21,7 +21,7 @@ A Nextflow DSL 2 pipeline for synteny analysis of protein sequences against geno
 
 ## About
 
-SynteniToL enables researchers to perform comparative micro-synteny analysis across multiple prokaryotic genomes by detecting homologous proteins (using COG profiles) and generating publication-ready visualizations for iTOL.
+SynteniTOL enables researchers to perform comparative micro-synteny analysis across multiple prokaryotic genomes by detecting homologous proteins (using COG profiles) and generating publication-ready visualizations for iTOL.
 
 ![Pipeline](images/syntenitol.png)
 
@@ -96,7 +96,7 @@ results/run_timestamp/
 Do a blastp in NCBI (https://blast.ncbi.nlm.nih.gov/Blast.cgi?PROGRAM=blastp&PAGE_TYPE=BlastSearch&LINK_LOC=blasthome)
 Get the COG id of the query protein
 
-Go to your terminal, move to SynteniToL dir:
+Go to your terminal, move to SynteniTOL dir:
 nextflow run main.nf [OPTIONS]
 ```
 
@@ -271,7 +271,7 @@ With `--only_fasta` the pipeline only downloads the referenced genomes, reformat
 
 ## Testing
 
-SynteniToL ships with a test suite in `tests/`:
+SynteniTOL ships with a test suite in `tests/`:
 
 - **CLI validation tests** (fast): `test_unknown_parameter.sh`,
   `test_duplicate_cogs.sh`, `test_duplicate_custom_profiles.sh`,
