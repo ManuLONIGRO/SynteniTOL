@@ -36,10 +36,10 @@ The analysis answers seven questions:
                                    coherence of the groups defined by the
                                    pipeline (--color_by_group).
   6. Can overlapping modules be scored?
-                                -> optional pathway modules read from
-                                   gene_phylo_modules.tsv or --modules; this
+                                -> optional user-defined modules read from
+                                   syntenitol_modules.tsv or --modules; this
                                    is independent of --color_by_group and can
-                                   combine sets such as H4MPT and H4F.
+                                   combine overlapping gene sets.
   7. Are the genes in an operon?
                                 -> same-strand walk around the GOI, stopping at
                                    an opposite-strand gene or at an intergenic
@@ -92,14 +92,14 @@ Results directories written by older versions, where these tables lived in
 the results directory itself, are migrated to tsv/ on the next run.  Existing
 files in tsv/ are never overwritten by the migration.
 
-An optional module definition file (``gene_phylo_modules.tsv`` in the
-results directory, or --modules FILE) adds a second, pathway-oriented
-reading.  A template is provided as ``bin/gene_phylo_modules.example.tsv``.
-A module is a set of steps; each step is satisfied by any of its alternative
-profiles and a module is present when enough steps are.  Modules can share an
-alternative group, in which case only the best route counts.  This is
-independent of --color_by_group, so overlapping gene sets such as H4MPT and
-H4F can be scored without changing the pipeline groups.
+An optional module definition file (``syntenitol_modules.tsv`` in the
+results directory, or --modules FILE) adds a second, module-oriented
+reading.  The file format is documented in README.md.  A module is a set of
+steps; each step is satisfied by any of its alternative profiles and a module
+is present when enough steps are.  Modules can share an alternative group, in
+which case only the best route counts.  This is independent of
+--color_by_group, so overlapping modules can be scored without changing the
+pipeline groups.
 
 The protein-level table of the pipeline (dataframe.tsv, in the same results
 directory) adds two more outputs, the copy number per genome and the genomic
@@ -172,7 +172,7 @@ NOT_FOUND = "NOT_FOUND"
 # ---------------------------------------------------------------------------
 # The report has exactly one source of categories: --color_by_group, the
 # synteny groups that the user defined for the run.  There is no hardcoded
-# pathway block, so the report works for any gene set.  The grouping is read
+# gene-set block, so the report works for any gene set.  The grouping is read
 # from run_command.txt, where a group may carry a name:
 #
 #     --color_by_group "ModuleA:gene1-gene2,ModuleB:gene3-gene4-gene5"
@@ -202,9 +202,9 @@ LINKAGE_MAX_CDS = 5
 BROAD_PROFILE_MIN_COPIES = 2.5
 
 # Optional: a tab-separated module definition file.  It is independent of
-# --color_by_group and allows overlapping gene sets (for example H4MPT and
-# H4F), which the pipeline groups cannot represent because they are disjoint.
-MODULE_FILE = "gene_phylo_modules.tsv"
+# --color_by_group and allows overlapping gene sets, which the pipeline groups
+# cannot represent because they are disjoint.
+MODULE_FILE = "syntenitol_modules.tsv"
 
 # Files read from the results directory (all names are fixed except the tree,
 # which the pipeline writes as tree_<input>_<run_id>.nwk).
@@ -639,7 +639,7 @@ def parse_groups(spec):
     The pipeline syntax is a comma-separated list of groups, each group a
     hyphen-separated list of genes::
 
-        COG1229-COG1029,COG2218
+        gene1-gene2,gene3
 
     An optional name may be given before the members, separated by the first
     colon::
@@ -2816,17 +2816,17 @@ FIGURE_HELP = {
         "are shown first, "
         "separated from the phyla, because they summarise all genomes of the "
         "domain. Phyla are ordered by their percentage of complete genomes. "
-        "This is the pathway-oriented view, independent of the "
-        "--color_by_group groups, and it can combine overlapping gene sets "
-        "such as H4MPT and H4F." % MIN_TAXON_SIZE),
+        "This is the module-oriented view, independent of the "
+        "--color_by_group groups, and it can combine overlapping gene sets."
+        % MIN_TAXON_SIZE),
     "fig17_module_relationship.png": (
-        "Scatter of the first two module scores defined in the module file "
-        "(normally H4MPT and H4F), one point per organism, coloured by domain. "
+        "Scatter of the first two module scores defined in the module file, "
+        "one point per organism, coloured by domain. "
         "A small deterministic jitter separates organisms that share the same "
         "discrete score. Scores above two thirds indicate a largely complete "
         "module, so organisms in the upper-right region are high for both "
         "modules, whereas those near one axis are high for only one. Gene "
-        "presence is not proof of cofactor use; use the per-organism table to "
+        "presence is not proof of function; use the per-organism table to "
         "inspect the underlying modules."),
 }
 
@@ -2900,7 +2900,7 @@ def build_html(ctx):
                            ("tree", "Phylogenetic signal"),
                            ("cluster", "Taxon clustering"),
                            ("modules", "Group coherence"),
-                           ("scores", "Module scores (H4MPT / H4F)"),
+                           ("scores", "Module scores"),
                            ("files", "Output files")]:
         p.append("<li><a href='#%s'>%s</a></li>" % (anchor, title))
     p.append("</ol></nav><main>")
@@ -3349,14 +3349,22 @@ def build_html(ctx):
     p.append(figure("fig06_group_completeness.png"))
 
     # 9 module scores
-    p.append("<h2 id='scores'>9. Module scores (H4MPT / H4F)</h2>")
+    p.append("<h2 id='scores'>9. Module scores</h2>")
     module_defs = ctx.get("module_defs")
     if module_defs is None or module_defs.empty:
         p.append("<p class='empty'>No module definition file was found. Add "
                  "<code>%s</code> to the results directory, or pass "
-                 "<code>--modules FILE</code>, to score overlapping pathway "
-                 "modules such as H4MPT and H4F.</p>" % MODULE_FILE)
+                 "<code>--modules FILE</code>, to score overlapping "
+                 "user-defined modules.</p>" % MODULE_FILE)
     else:
+        labels = ctx.get("module_score_labels") or []
+        if labels:
+            p.append("<p class='note'>Scores defined in the module file: %s.</p>"
+                     % ", ".join("<code>%s</code>"
+                                 % label.replace("&", "&amp;")
+                                 .replace("<", "&lt;")
+                                 .replace(">", "&gt;")
+                                 for label in labels))
         p.append("<p>Modules are evaluated independently of "
                  "<code>--color_by_group</code>, so they can overlap. Each "
                  "module is a set of steps; a step is satisfied by any of its "
@@ -3372,12 +3380,9 @@ def build_html(ctx):
                  "are, and <b>not evaluable</b> when a required group has no "
                  "usable profile in this panel.</p>")
         p.append("<p class='note'>A gene-level module is a hypothesis about "
-                 "pathway potential, not proof that the cofactor is used. This "
-                 "is especially relevant for acetogens: they may carry "
-                 "H4MPT-like genes while running the Wood-Ljungdahl pathway "
-                 "with H4F. Use expression, proteomics, metabolomics or "
-                 "biochemical evidence to distinguish gene presence from "
-                 "function.</p>")
+                 "functional potential, not proof that the module is active. "
+                 "Use expression, proteomics, metabolomics or biochemical "
+                 "evidence to distinguish gene presence from function.</p>")
         p.append("<p class='note'>Definitions: <code>%s</code>. The file is "
                  "read from the results directory or from "
                  "<code>--modules</code>. A module with an empty "
@@ -3428,7 +3433,7 @@ def build_html(ctx):
                      "<code>%s</code> for every phylum. A row with both "
                      "scores complete is a genome with the two modules; a row "
                      "with one complete and the other absent separates the "
-                     "pathways. This is the table behind the next figure.</p>"
+                     "modules. This is the table behind the next figure.</p>"
                      % (ctx["module_score_labels"][0],
                         ctx["module_score_labels"][1]))
             p.append(figure("fig17_module_relationship.png"))
@@ -3595,8 +3600,10 @@ def build_text_report(ctx):
             add("")
     module_defs = ctx.get("module_defs")
     if module_defs is not None and not module_defs.empty:
-        add("Module scores (H4MPT / H4F)")
+        add("Module scores")
         add("  definitions: %s" % (ctx.get("module_path") or MODULE_FILE))
+        if ctx.get("module_score_labels"):
+            add("  scores: %s" % ", ".join(ctx["module_score_labels"]))
         add("  modules are independent of --color_by_group and may overlap")
         add("  %-28s %-42s %6s %6s %8s"
             % ("module", "steps", "min", "avail", "scores"))
@@ -3633,8 +3640,8 @@ def build_text_report(ctx):
                        row["%s_status" % second], row["n_organisms"],
                        row["pct"]))
             add("")
-        add("  Note: module presence is pathway potential, not proof of use;")
-        add("  acetogens may carry H4MPT-like genes while running H4F.")
+        add("  Note: module presence is potential, not proof of function;")
+        add("  use experimental evidence to distinguish presence from activity.")
         add("")
     linkage = ctx.get("linkage")
     if linkage is not None and not linkage.empty:
@@ -3722,7 +3729,7 @@ def main():
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     ap.add_argument("--modules", metavar="FILE", default=None,
                     help="optional tab-separated module definition file "
-                         "(default: gene_phylo_modules.tsv in the results "
+                         "(default: syntenitol_modules.tsv in the results "
                          "directory, when present)")
     ap.add_argument("--max-gap", type=int, default=OPERON_MAX_GAP_DEFAULT,
                     help="maximum intergenic gap (bp) between two same-strand "
