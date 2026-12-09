@@ -54,7 +54,7 @@ control the operon figures:
 
     python3 bin/report.py /path/to/results
     python3 bin/report.py          # current directory
-    python3 bin/report.py results --max-gap 300 --ranks phylum,order \
+    python3 bin/report.py results --max-gap 250 --ranks phylum,order \
         --color-by phylum --operon-min-org 10
 
 Output (prefixed with "syntenitol_report").  Only the two reports stay in the
@@ -137,6 +137,7 @@ matplotlib.use("Agg")
 # Keep SVG text as editable text boxes instead of converting it to paths.
 matplotlib.rcParams["svg.fonttype"] = "none"
 import matplotlib.pyplot as plt
+from matplotlib import ticker as mticker
 from matplotlib.patches import Patch
 
 from scipy.cluster.hierarchy import dendrogram, leaves_list, linkage
@@ -213,7 +214,7 @@ PROFILING_FILE = "itol_profiling.txt"
 RUN_COMMAND_FILE = "run_command.txt"
 SYNTENY_FILE = "synteny.log"
 OPERON_SCRIPT_NAME = "operon_intergenic_distance.py"
-OPERON_MAX_GAP_DEFAULT = 300
+OPERON_MAX_GAP_DEFAULT = 250
 OPERON_RANKS_DEFAULT = "phylum,order"
 OPERON_COLOR_BY_DEFAULT = "phylum"
 OPERON_MIN_ORG_DEFAULT = 10
@@ -2260,6 +2261,20 @@ def resolve_fill_rank(plot_rank, color_by):
     return plot_rank
 
 
+def _integer_count_axis(ax, top):
+    """Integer ticks on an axis that counts genes.
+
+    The default AutoLocator can choose steps such as 2.5; counts are integers,
+    so a fixed locator is used instead.  Up to 20 genes every unit is shown;
+    above that the step grows just enough to keep the labels readable.
+    """
+    top = max(1, int(np.ceil(float(top))))
+    step = 1 if top <= 20 else int(np.ceil(top / 20.0))
+    ax.xaxis.set_major_locator(
+        mticker.FixedLocator(np.arange(0, top + 1, step)))
+    ax.xaxis.set_major_formatter(mticker.FormatStrFormatter("%d"))
+
+
 def _operon_plot_data(summary_df, rank, min_org):
     """Filter and order the operon summary for one taxonomic rank."""
     if summary_df is None or summary_df.empty or rank not in summary_df.columns:
@@ -2326,6 +2341,7 @@ def _operon_figure_layout(df, rank, order, fill_rank):
         squeeze=False)
     axes = axes.ravel()
     colors, handles = _operon_fill_palette(df, rank, fill_rank)
+    _integer_count_axis(axes[-1], df["n_total"].max())
     return facets, axes, colors, handles
 
 

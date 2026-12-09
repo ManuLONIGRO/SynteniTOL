@@ -666,7 +666,7 @@ def main() -> int:
                              "'all' (default: svg,png)")
     parser.add_argument("--dpi", type=int, default=300,
                         help="Resolution for PNG figures (default: 300)")
-    parser.add_argument("--max-gap", type=int, default=300,
+    parser.add_argument("--max-gap", type=int, default=250,
                         help="Max intergenic gap (bp) inside an operon; 0 disables it")
     parser.add_argument("--out-dir", default=None,
                         help="Output directory (default: directory of the synteny log)")
