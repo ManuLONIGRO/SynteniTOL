@@ -26,7 +26,7 @@ transient NCBI error only affects a handful of accessions (which are written
 as "NA" rows), never the whole run.
 
 Output format (unchanged, consumed by taxonomy_itol_files.py and
-gene_phylo_distribution.py):
+report.py):
 
     assembly    taxid    scientific_name    rank
 

@@ -9,14 +9,14 @@ genes co-occur in the same organisms, based on the binary profiling dataset
 exported for iTOL (DATASET_BINARY).
 
 The report also integrates the operon-aware intergenic-distance analysis from
-analysis/operon_intergenic_distance.py: it walks the synteny context of the
-gene of interest (GOI) on the same strand and measures how many panel genes
-are retained around it.  The GOI is the synteny reference of the run:
---query_profile when present in run_command.txt, otherwise the first gene in
---cogs.  synteny.log is always read from the results directory, so no
+the standalone bin/operon_intergenic_distance.py script: it walks the synteny
+context of the gene of interest (GOI) on the same strand and measures how many
+panel genes are retained around it.  The GOI is the synteny reference of the
+run: --query_profile when present in run_command.txt, otherwise the first gene
+in --cogs.  synteny.log is always read from the results directory, so no
 --synteny-log option is needed.
 
-The analysis answers seven questions:
+The report answers six questions:
 
   1. Where are the genes?      -> gene breadth across the five ranks
                                    (domain, kingdom, phylum, class, order).
@@ -29,22 +29,24 @@ The analysis answers seven questions:
                                    and again inside each phylum, so that a
                                    shared evolutionary history can be
                                    separated from a genuine association.
-  4. Is that signal phylogenetic?
-                                -> for every gene, the best supported clade of
-                                   the tree that carries it.
-  5. Is it structured?         -> Bray-Curtis clustering of the taxa, and the
+  4. Is it structured?         -> Bray-Curtis clustering of the taxa, and the
                                    coherence of the groups defined by the
                                    pipeline (--color_by_group).
-  6. Can overlapping modules be scored?
-                                -> optional user-defined modules read from
+  5. How complete is each module?
+                                -> optional modules defined in
                                    syntenitol_modules.tsv or --modules; this
                                    is independent of --color_by_group and can
                                    combine overlapping gene sets.
-  7. Are the genes in an operon?
+  6. Are the genes in an operon?
                                 -> same-strand walk around the GOI, stopping at
                                    an opposite-strand gene or at an intergenic
                                    gap larger than --max-gap; figures by
                                    --ranks, filled by --color-by.
+
+The phylogenetic signal of each gene (the best supported clade of the species
+tree that carries it) is still computed and exported to
+tsv/<prefix>_tree_signal.tsv, but it is not shown in the report; see
+proximas_mejoras/fig08_signal_filogenetico.md.
 
 The only required argument is the results directory produced by SynteniTOL.
 Every input is read from there and the report is written there; optional flags
@@ -111,8 +113,8 @@ linkage around a focus gene:
 Taxonomy comes either from itol_fasta_taxid_map.tsv (when the auxiliary
 itol_fasta_taxid_colors.py was run) or, more commonly, from df_complete.tsv +
 taxonomy.tsv, which are always produced by the pipeline.  Nothing outside the
-results directory is read except the local NCBI taxdump (used to resolve the
-handful of taxids that are missing from the taxonomy).
+results directory is read: taxids that are missing from taxonomy.tsv are
+reported as unassigned instead of being resolved from a local NCBI taxdump.
 """
 
 from __future__ import annotations
@@ -124,7 +126,6 @@ import os
 import re
 import shlex
 import sys
-import tempfile
 from collections import Counter
 
 import numpy as np
@@ -246,12 +247,6 @@ OUTPUT_TSVS = [
     "operon_summary_by_rank.tsv", "taxid_map.tsv", "taxonomy_cache.tsv",
 ]
 
-# Optional NCBI taxdump, used only to resolve the few taxids that are missing
-# from the taxonomy map.  The first existing candidate is used; when none is
-# found those organisms simply stay unassigned.  The environment variable
-# TAXDUMP_FILE overrides the search.
-TAXDUMP_NAME = "taxdump.tar.gz"
-
 # Embedded fallback palette (Glasbey et al. 2007), used only when the
 # repository's bin/color_palettes.py cannot be located.
 FALLBACK_PALETTE = [
@@ -299,25 +294,6 @@ def info(msg):
 
 def warn(msg):
     sys.stderr.write("WARNING: %s\n" % msg)
-
-
-def find_taxdump():
-    """Locate the NCBI taxdump archive, or return None.
-
-    The search is relative so that the script keeps working when it is
-    copied to another directory.
-    """
-    here = os.path.dirname(os.path.abspath(__file__))
-    candidates = [
-        os.environ.get("TAXDUMP_FILE"),
-        os.path.join(os.getcwd(), TAXDUMP_NAME),
-        os.path.join(here, TAXDUMP_NAME),
-        os.path.join(os.path.expanduser("~"), TAXDUMP_NAME),
-    ]
-    for path in candidates:
-        if path and os.path.isfile(path):
-            return path
-    return None
 
 
 def load_palette(n):
@@ -447,15 +423,15 @@ def synteny_reference(run_cmd):
 
 
 # ---------------------------------------------------------------------------
-# Operon-aware intergenic distances (reuses analysis/operon_intergenic_distance.py)
+# Operon-aware intergenic distances (reuses bin/operon_intergenic_distance.py)
 # ---------------------------------------------------------------------------
 def find_operon_module():
     """Locate the standalone operon script next to this report."""
     here = os.path.dirname(os.path.abspath(__file__))
     candidates = [
-        os.path.join(here, "..", "analysis", OPERON_SCRIPT_NAME),
-        os.path.join(here, "analysis", OPERON_SCRIPT_NAME),
-        os.path.join(os.getcwd(), "analysis", OPERON_SCRIPT_NAME),
+        os.path.join(here, OPERON_SCRIPT_NAME),
+        os.path.join(here, "..", "bin", OPERON_SCRIPT_NAME),
+        os.path.join(os.getcwd(), "bin", OPERON_SCRIPT_NAME),
     ]
     for path in candidates:
         if os.path.isfile(path):
@@ -560,7 +536,7 @@ def compute_operon_analysis(workdir, run_cmd, genes, keys, taxon_of,
 
     operon_path = find_operon_module()
     if not operon_path:
-        result["reason"] = ("analysis/%s not found next to report.py"
+        result["reason"] = ("%s not found next to report.py"
                             % OPERON_SCRIPT_NAME)
         return result
 
@@ -843,60 +819,19 @@ def load_taxonomy_cache(path):
     return cache
 
 
-def resolve_missing_taxids(taxids, cache, taxdump, out_cache_path):
-    """Resolve taxids that are not in the taxonomy map using NCBI.
+def resolve_missing_taxids(taxids, cache, out_cache_path):
+    """Mark taxids missing from the pipeline taxonomy as unassigned.
 
-    The cache is read from (in order) an existing output cache and the cache
-    written by itol_fasta_taxid_colors.py, so a second run needs no taxdump
-    access at all.
+    The report deliberately does not consult NCBI or a local taxdump: the
+    pipeline's taxonomy.tsv is the single source of truth.  Taxids that are
+    not covered by it remain ``NOT_FOUND`` and are shown as unassigned.
     """
     pending = sorted({t for t in taxids if t not in cache})
-    if not pending:
-        return cache
-
-    from ete3 import NCBITaxa
-
-    kwargs = {}
-    if taxdump and os.path.isfile(taxdump):
-        kwargs = {"taxdump_file": taxdump}
-    else:
-        info("  [!] no taxdump available; %d taxid(s) stay unresolved"
-             % len(pending))
+    if pending:
+        warn("[taxonomy] %d taxid(s) missing from taxonomy.tsv; marked "
+             "unassigned: %s" % (len(pending), ", ".join(pending)))
         for tid in pending:
             cache[tid] = {r: NOT_FOUND for r in RANKS}
-        return cache
-
-    # ete3 writes syn.tab / merged.tab / taxa.tab into the CWD while it
-    # parses the taxdump: build it in a scratch directory instead.
-    cwd = os.getcwd()
-    scratch = tempfile.mkdtemp(prefix="itol_taxdump_")
-    try:
-        os.chdir(scratch)
-        ncbi = NCBITaxa(**kwargs)
-    finally:
-        os.chdir(cwd)
-        for leftover in ("syn.tab", "merged.tab", "taxa.tab"):
-            path = os.path.join(scratch, leftover)
-            if os.path.exists(path):
-                os.remove(path)
-        try:
-            os.rmdir(scratch)
-        except OSError:
-            pass
-
-    for tid in pending:
-        rec = {r: NOT_FOUND for r in RANKS}
-        try:
-            lineage = ncbi.get_lineage(int(tid))
-            rank_map = ncbi.get_rank(lineage)
-            names = ncbi.get_taxid_translator(lineage)
-            for node in lineage:
-                rank = rank_map.get(node)
-                if rank in RANKS:
-                    rec[rank] = names.get(node, NOT_FOUND)
-        except Exception as exc:
-            info("  [!] taxid %s: %s" % (tid, exc))
-        cache[tid] = rec
 
     if out_cache_path:
         with open(out_cache_path, "w") as fh:
@@ -1485,6 +1420,12 @@ def genomic_linkage(df, genes, focus, max_cds):
 
 # ---------------------------------------------------------------------------
 # Phylogenetic signal
+#
+# NOTE: this analysis is still computed and exported to
+# tsv/<prefix>_tree_signal.tsv, but it is deliberately **not shown** in the
+# report (neither the figure nor the table).  The figure was removed on
+# 2026-12-09 because it still needed work (ranking, taxon list, row order).
+# See proximas_mejoras/fig08_signal_filogenetico.md to restore it.
 # ---------------------------------------------------------------------------
 def tree_signal(tree_path, keys, present, genes, taxon_of, min_clade_size, alpha):
     """For every gene, find the best supported clade of the tree carrying it.
@@ -1494,14 +1435,24 @@ def tree_signal(tree_path, keys, present, genes, taxon_of, min_clade_size, alpha
     enrichment of a node is tested with an upper-tail hypergeometric test and
     corrected for the number of tested nodes (Bonferroni).
     """
-    from ete3 import Tree
-
     empty = {"table": pd.DataFrame(), "composition": {}, "n_tests": 0}
+    try:
+        from Bio import Phylo
+        from Bio.Phylo.BaseTree import Clade
+    except ImportError:
+        warn("[tree] Biopython is not available; section skipped")
+        return empty
+
     if not os.path.isfile(tree_path):
         return empty
 
-    tree = Tree(tree_path, format=1)
-    leaf_names = set(tree.get_leaf_names())
+    try:
+        tree = Phylo.read(tree_path, "newick")
+    except Exception as exc:
+        warn("[tree] could not read %s: %s; section skipped"
+             % (tree_path, exc))
+        return empty
+    leaf_names = {term.name for term in tree.get_terminals() if term.name}
 
     # profiling key -> tree leaf (the tree may carry a "_2", "_3" suffix)
     leaf_of_key = {}
@@ -1517,28 +1468,66 @@ def tree_signal(tree_path, keys, present, genes, taxon_of, min_clade_size, alpha
     if not leaf_of_key:
         return empty
 
-    keep = sorted(set(leaf_of_key.values()))
-    tree.prune(keep)
+    keep = set(leaf_of_key.values())
 
-    nodes = list(tree.traverse("postorder"))
-    index = {id(node): i for i, node in enumerate(nodes)}
-    parents = np.full(len(nodes), -1, dtype=int)
-    children = [[] for _ in nodes]
-    leaf_slot = {}
-    for i, node in enumerate(nodes):
-        if node.is_leaf():
-            leaf_slot[node.name] = i
-        if node.up is not None:
-            parents[i] = index[id(node.up)]
-            children[parents[i]].append(i)
+    def prune(clade):
+        """Return a copy of clade containing only the requested leaves."""
+        if clade.is_terminal():
+            if clade.name in keep:
+                return Clade(name=clade.name,
+                             branch_length=clade.branch_length)
+            return None
+        children = [prune(child) for child in clade.clades]
+        children = [child for child in children if child is not None]
+        if not children:
+            return None
+        return Clade(clades=children, branch_length=clade.branch_length)
+
+    pruned_root = prune(tree.root)
+    if pruned_root is None:
+        return empty
+
+    # Flatten the pruned tree into parent/children arrays.  The arrays are in
+    # post-order, so every child appears before its parent and the accumulation
+    # loops below need a single pass.
+    raw_nodes = []
+
+    def index_tree(clade, parent):
+        idx = len(raw_nodes)
+        raw_nodes.append({"clade": clade, "parent": parent, "children": []})
+        if parent >= 0:
+            raw_nodes[parent]["children"].append(idx)
+        for child in clade.clades:
+            index_tree(child, idx)
+
+    index_tree(pruned_root, -1)
+
+    postorder = []
+
+    def visit(idx):
+        for child in raw_nodes[idx]["children"]:
+            visit(child)
+        postorder.append(idx)
+
+    visit(0)
+    position = {old: new for new, old in enumerate(postorder)}
+    nodes = [raw_nodes[old]["clade"] for old in postorder]
+    parents = np.array([
+        position[raw_nodes[old]["parent"]]
+        if raw_nodes[old]["parent"] >= 0 else -1
+        for old in postorder
+    ], dtype=int)
+    children = [[position[child] for child in raw_nodes[old]["children"]]
+                for old in postorder]
+    leaf_slot = {node.name: i for i, node in enumerate(nodes)
+                 if node.is_terminal()}
 
     n_leaves = np.zeros(len(nodes), dtype=int)
-    for i, node in enumerate(nodes):
-        n_leaves[i] = 1 if node.is_leaf() else 0
     for i in range(len(nodes)):
-        p = parents[i]
-        if p >= 0:
-            n_leaves[p] += n_leaves[i]
+        if not children[i]:
+            n_leaves[i] = 1
+        for child in children[i]:
+            n_leaves[i] += n_leaves[child]
 
     n_total = int(n_leaves.max())
     # In a post-order traversal the root is the last node visited, not the
@@ -2036,6 +2025,8 @@ def fig_completeness(completeness, module_names, figdir):
     return _save(fig, figdir, "fig06_group_completeness.png")
 
 
+# Not called by the report (see the note above tree_signal); kept so that the
+# figure can be restored without rewriting it.
 def fig_tree_signal(tree_res, taxon_of, figdir):
     table = tree_res.get("table", pd.DataFrame())
     composition = tree_res.get("composition", {})
@@ -2043,7 +2034,8 @@ def fig_tree_signal(tree_res, taxon_of, figdir):
         fig, ax = plt.subplots()
         ax.text(0.5, 0.5, "no tree signal computed", ha="center")
         return _save(fig, figdir, "fig08_tree_signal.png")
-    top = table.nsmallest(8, "p_bonferroni")
+    # top = table.nsmallest(8, "p_bonferroni")
+    top = table[table["significant"]].nlargest(8, "enrichment")
     rows = []
     for _, row in top.iterrows():
         comp = composition.get(row["gene"], ({}, 0))[0]
@@ -2245,7 +2237,7 @@ def fig_profile_specificity(specificity, figdir):
 
 
 # ---------------------------------------------------------------------------
-# Figures: operon length (port of analysis/plot_operon_distance.R)
+# Figures: operon length (matplotlib port of the original R plotting script)
 # ---------------------------------------------------------------------------
 def resolve_fill_rank(plot_rank, color_by):
     """Rank used to fill an operon plot, with the R-script parent fallback.
@@ -2745,13 +2737,6 @@ FIGURE_HELP = {
         "whole block is present together; a low value in a phylum where the "
         "individual genes are common indicates a block that is frequently "
         "partial."),
-    "fig08_tree_signal.png": (
-        "Left panel: for the genes with the strongest phylogenetic signal, the "
-        "taxonomic composition of the best supported clade, each segment being "
-        "the share of the clade's leaves that belongs to a phylum. Right panel: "
-        "-log10 of the Bonferroni-corrected p-value of that clade, with red bars "
-        "for the significant ones. Read the left panel to see which lineage the "
-        "signal comes from and the right panel to see how strong it is."),
     "fig09_domain_prevalence.png": (
         "Heatmap of gene prevalence per domain, in the same layout as the "
         "phylum heatmap: rows are genes grouped by color group, columns are domains, "
@@ -2879,7 +2864,6 @@ def build_html(ctx):
     significant = cooc[cooc["significant"]]
     top = cooc[cooc["n_both"] >= MIN_PAIR_FIG_SUPPORT].sort_values(
         ["phi", "fold_enrichment"], ascending=[False, False]).head(TOP_PAIRS)
-    tree_df = ctx["tree_df"]
     n_taxa = ctx["n_taxa_total"]
     odds, pval = ctx["coherence_test"]
     prefix = ctx["prefix"]
@@ -2897,7 +2881,6 @@ def build_html(ctx):
                            ("group", "Co-occurrence by group"),
                            ("operon", "Operon structure around the GOI"),
                            ("taxa", "Co-occurrence across ranks"),
-                           ("tree", "Phylogenetic signal"),
                            ("cluster", "Taxon clustering"),
                            ("modules", "Group coherence"),
                            ("scores", "Module scores"),
@@ -2977,10 +2960,10 @@ def build_html(ctx):
 
     # 2 breadth and profile specificity
     p.append("<h2 id='breadth'>2. Gene breadth and distribution</h2>")
-    p.append("<p>How widely each gene is distributed. 'Universal' flags the "
-             "genes present in every phylum: they carry no taxonomic signal, "
-             "so the binary taxon-level correlations are reported as NA for "
-             "them.</p>")
+    p.append("<p>How widely is each gene distributed across the organisms and "
+             "the taxonomic ranks? 'Universal' flags the genes present in "
+             "every phylum: they carry no taxonomic signal, so the binary "
+             "taxon-level correlations are reported as NA for them.</p>")
     p.append(figure("fig01_gene_breadth.png"))
 
     # The copy number is the quality check of the hits, so it comes right
@@ -3031,7 +3014,8 @@ def build_html(ctx):
 
     # 3 co-occurrence
     p.append("<h2 id='cooc'>3. Genome-level co-occurrence</h2>")
-    p.append("<p>For every pair of genes, a Fisher exact test on the 2x2 "
+    p.append("<p>Do the profiled genes tend to appear in the same organisms? "
+             "For every pair of genes, a Fisher exact test on the 2x2 "
              "table of presence/absence over all %d organisms. The fold "
              "enrichment is the observed over the expected number of genomes "
              "carrying both genes; p-values are Bonferroni corrected over all "
@@ -3110,11 +3094,13 @@ def build_html(ctx):
 
     # 4 group level
     p.append("<h2 id='group'>4. Co-occurrence by group</h2>")
-    p.append("<p>Sections 2 and 3 treat the genes one by one. This section "
-             "regroups them into the <code>--color_by_group</code> groups, "
-             "reads a group as present when most of its genes are, and "
-             "repeats the analysis after removing the differences between "
-             "phyla.</p>")
+    p.append("<p>Do the genes of a group co-occur with each other more than "
+             "with genes outside it, and does that association survive the "
+             "taxonomic composition of the dataset? Sections 2 and 3 treat the "
+             "genes one by one; this section regroups them into the "
+             "<code>--color_by_group</code> groups, reads a group as present "
+             "when most of its genes are, and repeats the analysis after "
+             "removing the differences between phyla.</p>")
 
     defs = ctx.get("group_definitions")
     if defs is None or defs.empty:
@@ -3181,7 +3167,8 @@ def build_html(ctx):
         if ctx.get("linkage_reason"):
             p.append("<p class='note'>Genomic-linkage note: %s.</p>"
                      % ctx["linkage_reason"])
-        p.append("<p>Co-occurrence in the same genome does not imply that the "
+        p.append("<p>Do genes that share a genome also lie close together in "
+                 "it? Co-occurrence in the same genome does not imply that the "
                  "genes sit together. This part uses the locus tags of the "
                  "protein-level table to measure, for every gene, the "
                  "percentage of the genomes that carry it together with "
@@ -3206,8 +3193,9 @@ def build_html(ctx):
                      "</p>")
     else:
         goi = ctx.get("operon_goi") or ctx.get("linkage_focus")
-        p.append("<p>Starting from <code>%s</code>, the genomic context is "
-                 "walked independently in both directions. Only genes on the "
+        p.append("<p>Do the genes surrounding the GOI form a conserved "
+                 "operon? Starting from <code>%s</code>, the genomic context "
+                 "is walked independently in both directions. Only genes on the "
                  "same strand as the GOI are retained; an opposite-strand gene "
                  "stops the walk on that side only. Two consecutive genes stay "
                  "in the same operon while their intergenic gap is at most "
@@ -3256,10 +3244,11 @@ def build_html(ctx):
 
     # 5 taxa
     p.append("<h2 id='taxa'>5. Co-occurrence across taxonomic ranks</h2>")
-    p.append("<p>The same question one level up: instead of whether two genes "
-             "sit in the same genome, whether they co-occur in the same taxon. "
-             "The phi coefficient measures the association between the two "
-             "genes across taxa.</p>")
+    p.append("<p>Do the genes that co-occur in genomes also co-occur in the "
+             "same taxa? This is the same question one level up: instead of "
+             "whether two genes sit in the same genome, whether they co-occur "
+             "in the same taxon. The phi coefficient measures the association "
+             "between the two genes across taxa.</p>")
     for rank in RANKS:
         sub = ctx["tax_cooc"][ctx["tax_cooc"]["rank"] == rank]
         sub = sub.dropna(subset=["phi"]).sort_values("phi", ascending=False)
@@ -3269,38 +3258,10 @@ def build_html(ctx):
         p.append(html_table(sub, ["gene_a", "gene_b", "n_taxa_both", "n_taxa_a",
                                   "n_taxa_b", "jaccard", "phi"], max_rows=25))
 
-    # 5 tree
-    p.append("<h2 id='tree'>6. Phylogenetic signal</h2>")
-    if tree_df.empty:
-        p.append("<p class='empty'>The tree could not be matched to the "
-                 "profiling data.</p>")
-    else:
-        p.append("<p>The tree is pruned to the leaves that have profiling "
-                 "data. For every gene, each node of the pruned tree is tested "
-                 "for enrichment with an upper-tail hypergeometric test, and "
-                 "two clades are reported: the <b>best clade</b> is the most "
-                 "enriched significant node, i.e. the tightest group that "
-                 "concentrates the gene, and the <b>widest clade</b> is the "
-                 "significant node with the most leaves, i.e. the scale over "
-                 "which the enrichment still holds. A gene is flagged as "
-                 "<b>restricted</b> when its best clade concentrates it at "
-                 "least twice above the background rate. Nodes with fewer than "
-                 "%d leaves are ignored and the p-values are corrected for the "
-                 "%d tested nodes.</p>"
-                 % (ctx["min_clade_size"], ctx["tree_res"].get("n_tests", 0)))
-        p.append(figure("fig08_tree_signal.png"))
-        p.append(html_table(tree_df, ["gene", "n_leaves", "n_with_gene",
-                                       "best_clade_size",
-                                       "best_clade_n_with_gene", "enrichment",
-                                       "p_bonferroni", "significant",
-                                       "restricted", "widest_clade_size",
-                                       "widest_clade_enrichment",
-                                       "best_clade_taxa"],
-                             max_rows=60, wrap=("best_clade_taxa",)))
-
     # 6 clustering
-    p.append("<h2 id='cluster'>7. Taxon clustering</h2>")
-    p.append("<p>Taxa are ordered by hierarchical clustering with Bray-Curtis "
+    p.append("<h2 id='cluster'>6. Taxon clustering</h2>")
+    p.append("<p>Is gene content structured along taxonomic lines? Taxa are "
+             "ordered by hierarchical clustering with Bray-Curtis "
              "distances computed on the gene-by-taxon prevalence matrix (the "
              "fraction of the genomes of each taxon carrying each gene), using "
              "average linkage. The tree is reported as such, without being cut "
@@ -3340,22 +3301,30 @@ def build_html(ctx):
     p.append(html_table(pd.DataFrame(order_rows), max_rows=120))
 
     # 7 groups
-    p.append("<h2 id='modules'>8. Coherence of the groups</h2>")
-    p.append("<p>Are the genes that the user grouped together also the ones "
-             "that co-occur in the same organisms? Fisher exact test on the "
-             "2x2 table of significant pairs within versus between groups: "
-             "odds ratio %s, p = %s.</p>" % (_fmt(odds), _fmt(pval)))
+    p.append("<h2 id='modules'>7. Coherence of the groups</h2>")
+    p.append("<p>Are the genes grouped together also the ones that co-occur "
+             "in the same organisms? This section answers that question at the "
+             "level of the groups rather than of individual genes. Every "
+             "significant gene pair is classified as within-group or "
+             "between-group and the two classes are compared with a Fisher "
+             "exact test (odds ratio %s, p = %s), so that a group is coherent "
+             "when its genes co-occur with each other more often than with "
+             "genes outside it. The heatmap then gives, for each phylum, the "
+             "percentage of its genomes in which the whole group is detected "
+             "at once, which distinguishes groups that are consistently "
+             "complete from groups that are only partially recovered.</p>"
+             % (_fmt(odds), _fmt(pval)))
     p.append(html_table(ctx["group_coherence"], max_rows=30))
     p.append(figure("fig06_group_completeness.png"))
 
-    # 9 module scores
-    p.append("<h2 id='scores'>9. Module scores</h2>")
+    # 8 module scores
+    p.append("<h2 id='scores'>8. Module scores</h2>")
     module_defs = ctx.get("module_defs")
     if module_defs is None or module_defs.empty:
         p.append("<p class='empty'>No module definition file was found. Add "
                  "<code>%s</code> to the results directory, or pass "
                  "<code>--modules FILE</code>, to score overlapping "
-                 "user-defined modules.</p>" % MODULE_FILE)
+                 "modules defined in the module file.</p>" % MODULE_FILE)
     else:
         labels = ctx.get("module_score_labels") or []
         if labels:
@@ -3365,7 +3334,8 @@ def build_html(ctx):
                                  .replace("<", "&lt;")
                                  .replace(">", "&gt;")
                                  for label in labels))
-        p.append("<p>Modules are evaluated independently of "
+        p.append("<p>How complete is each module across genomes and lineages? "
+                 "Modules are evaluated independently of "
                  "<code>--color_by_group</code>, so they can overlap. Each "
                  "module is a set of steps; a step is satisfied by any of its "
                  "alternative profiles (separated by <code>|</code>), and the "
@@ -3440,8 +3410,8 @@ def build_html(ctx):
             rel = relationship[relationship["rank"] == "phylum"].copy()
             p.append(html_table(rel, max_rows=80))
 
-    # 10 files
-    p.append("<h2 id='files'>10. Output files</h2>")
+    # 9 files
+    p.append("<h2 id='files'>9. Output files</h2>")
     p.append("<div class='card'><ul>")
     for name in ["report.html", "report.txt"]:
         p.append("<li><code>%s%s</code></li>"
@@ -3463,7 +3433,6 @@ def build_html(ctx):
 def build_text_report(ctx):
     cooc = ctx["cooc"]
     breadth = ctx["breadth"]
-    tree_df = ctx["tree_df"]
     odds, pval = ctx["coherence_test"]
     significant = cooc[cooc["significant"]]
     lines = []
@@ -3555,22 +3524,6 @@ def build_text_report(ctx):
            100.0 * cooc[~cooc["same_group"]]["significant"].mean()))
     add("  Fisher exact: odds ratio %.2f, p = %.3e" % (odds, pval))
     add("")
-    if not tree_df.empty:
-        n_restricted = int(tree_df["restricted"].sum())
-        add("Phylogenetic signal")
-        add("  %d of %d genes are significantly enriched in some clade of the tree"
-            % (int(tree_df["significant"].sum()), len(tree_df)))
-        add("  %d of them concentrate the gene at least twice above the "
-            "background rate (phylogenetically restricted)" % n_restricted)
-        add("")
-        add("  %-14s %8s %8s %8s %10s %10s"
-            % ("gene", "clade", "hits", "enrich", "p_bonf", "wide_clade"))
-        for _, row in tree_df.head(10).iterrows():
-            add("  %-14s %8d %8d %8.2f %10.2e %10d"
-                % (row["gene"], row["best_clade_size"],
-                   row["best_clade_n_with_gene"], row["enrichment"],
-                   row["p_bonferroni"], row["widest_clade_size"]))
-        add("")
     pw = ctx.get("group_cooc")
     defs = ctx.get("group_definitions")
     if defs is not None and not defs.empty:
@@ -3957,7 +3910,7 @@ def main():
     cache.update(load_taxonomy_cache(
         os.path.join(os.path.dirname(taxid_map_path),
                      "itol_fasta_taxonomy_cache.tsv")))
-    cache = resolve_missing_taxids(needed, cache, find_taxdump(),
+    cache = resolve_missing_taxids(needed, cache,
                                     out_tsv("taxonomy_cache.tsv"))
 
     # -- taxon assignment -------------------------------------------------
@@ -4344,9 +4297,6 @@ def main():
         ("fig06_group_completeness.png",
          "Completeness of the groups per phylum",
          fig_completeness(completeness, module_names, figdir)),
-        ("fig08_tree_signal.png",
-         "Phylogenetic signal: composition of the best supported clade",
-         fig_tree_signal(tree_res, taxon_of, figdir)),
         ("fig12_group_prevalence.png",
          "Group prevalence per phylum (colour = % of the genomes of the "
          "phylum with the group complete)",

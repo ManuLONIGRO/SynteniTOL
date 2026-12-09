@@ -5,7 +5,7 @@ process generate_itol_files {
     output:
         path "itol_synteny_conserved.txt", emit: itol_synteny
         path "itol_profiling.txt", emit: itol_binary
-        path "synteny.log", optional: true
+        path "synteny.log", optional: true, emit: synteny_log
 
     script:
     """

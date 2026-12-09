@@ -119,6 +119,13 @@ if [[ $pipeline_exit -ne 0 ]]; then
     exit 2
 fi
 
+for report_file in syntenitol_report.html syntenitol_report.txt syntenitol_report.log; do
+    if [[ ! -f "$OUTDIR/$report_file" ]]; then
+        echo "FAIL: el reporte final no genero $report_file" >&2
+        exit 1
+    fi
+done
+
 set +e
 python3 "$ROOT_DIR/tests/compare_itol_results.py" \
     --reference "$reference_dir" \

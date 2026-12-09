@@ -4,7 +4,7 @@ process make_tree {
     path formatted_fasta
     val base_name
     output:
-    path "tree_${base_name}_${params.run_id}.nwk"
+    path "tree_${base_name}_${params.run_id}.nwk", emit: tree_nwk
 
     script:
     """

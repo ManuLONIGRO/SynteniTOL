@@ -87,8 +87,80 @@ results/run_timestamp/
 ├── timeline.html               # Nextflow execution timeline
 ├── report.html                 # Nextflow execution report
 ├── trace.txt                   # Nextflow task trace
-└── flowchart.png               # Nextflow workflow DAG
+├── flowchart.png               # Nextflow workflow DAG
+├── syntenitol_report.html      # Final HTML analysis report
+├── syntenitol_report.txt       # Final plain-text analysis report
+├── syntenitol_report.log       # Report-generation log
+├── syntenitol_report.status    # OK or FAILED (report failures do not stop the run)
+├── tsv/                        # Report tables
+├── figures/                    # Report figures (PNG and SVG)
+└── syntenitol_modules.tsv      # Module definitions used for the report (if --report_modules)
 ```
+
+### Post-run report
+
+The pipeline generates the final HTML and text report automatically. It also
+integrates the operon-aware intergenic-distance analysis: `synteny.log` is read
+from the results directory and the gene of interest is taken from
+`run_command.txt` (`--query_profile` when present, otherwise the first gene in
+`--cogs`).
+
+The report is skipped with `--only_fasta` or `--no_taxonomy`, because those
+modes do not provide enough data for a useful report. Use `--no_report` to skip
+it explicitly in a normal run. If report generation fails, the pipeline prints
+a warning and continues; it does not stop the run. Taxonomy is read from
+`df_complete.tsv` + `taxonomy.tsv`; no NCBI taxdump or `ete3` database is
+needed. The phylogenetic-signal section is computed from the Newick tree with
+Biopython. Any taxid missing from `taxonomy.tsv` is shown as `unassigned`.
+
+The report can also be generated manually from an existing results directory:
+
+```bash
+python3 bin/report.py results/run_timestamp
+```
+
+Useful options: `--modules PATH` (optional module definitions), `--max-gap`
+(default 300 bp), `--ranks` (default `phylum,order`), `--color-by` (default
+`phylum`) and `--operon-min-org` (default 10). The main outputs are
+`syntenitol_report.html`, `syntenitol_report.txt`,
+`tsv/syntenitol_report_*.tsv` and `figures/fig*.png|svg`.
+
+#### Optional module definitions
+
+`report.py` can also score overlapping user-defined modules independently of
+the `--color_by_group` groups. The file requires the columns `module` and
+`steps`; optional columns are `min_steps`, `weight`, `alternative_group`,
+`required`, `scores` and `description`.
+
+A step contains one or more alternative profiles separated by `|`; different
+steps are separated by `;`. A module is present when at least `min_steps` of
+its available steps are detected. Modules sharing an `alternative_group` are
+treated as alternative routes, and the `scores` column groups modules into one
+or more independent scores.
+
+When running the Nextflow pipeline, pass the definitions with
+`--report_modules PATH`. The pipeline copies the file to the output directory as
+`syntenitol_modules.tsv` and uses it for the report. When running `report.py`
+directly, use `--modules PATH`, or place a file named `syntenitol_modules.tsv`
+in the results directory.
+
+```bash
+nextflow run main.nf \
+    --inputFASTA proteins.faa \
+    --cogs COG0001,COG0002,COG0003 \
+    --report_modules path/to/modules.tsv
+```
+
+Example module file (all descriptions in English):
+
+```tsv
+module	steps	min_steps	weight	alternative_group	required	scores	description
+module_alpha	COG0001;COG0002	2	1		1	ScoreA	First user-defined module
+module_beta	COG0003|COG0004;COG0005	1	1		1	ScoreB	Second user-defined module
+```
+
+Replace the example profile labels with COGs or custom HMM names present in
+your run. If the file is absent, module scoring is skipped.
 
 ---
 
@@ -118,9 +190,11 @@ nextflow run main.nf [OPTIONS]
 | `--query_profile`       | Profile label used as reference for synteny plots instead of the first COG (must match a COG or custom profile name) |
 | `--gene_order`          | Optional comma-separated list defining the column order of `itol_profiling.txt` (e.g., `COG1795,COG1152`). Every gene must exist in `--cogs`/`--custom_hmm_profiles`; genes missing from the list are appended at the end in CLI order and a warning is printed (the run is not stopped). The synteny reference (`--query_profile`) is unaffected. |
 | `--color_by_group`      | Group COGs for coloring in iTOL (format: `COG1229-COG1029,COG2218`)                             |
-| `--no_taxonomy`         | Skip NCBI taxonomy lookup and taxonomic iTOL layers (domain/phylum/class)                      |
+| `--no_taxonomy`         | Skip NCBI taxonomy lookup and taxonomic iTOL layers (domain/phylum/class). The final report is also skipped. |
+| `--no_report`           | Skip the final HTML/TXT analysis report. |
+| `--report_modules`      | Optional TSV file with user-defined module definitions for the final report (see [Optional module definitions](#optional-module-definitions)). |
 | `--window`              | Genomic context window, in base pairs on **each side** of the reference gene, used for the synteny plots (default: `30000`; minimum: `5000`). |
-| `--only_fasta`          | Only generate `formatted_headers.fasta` and the tree; skip the synteny/HMM analysis and taxonomy. `--cogs` is not required with this flag; other analysis parameters (e.g. `--gene_order`, `--color_by_group`) are ignored with a warning. |
+| `--only_fasta`          | Only generate `formatted_headers.fasta` and the tree; skip the synteny/HMM analysis, taxonomy and final report. `--cogs` is not required with this flag; other analysis parameters (e.g. `--gene_order`, `--color_by_group`, `--report_modules`) are ignored with a warning. |
 | `--outdir`              | Output directory for results                                                                   |
 | `--help`                | Display help message                                                                           |
 
@@ -244,7 +318,7 @@ nextflow run main.nf \
     --inputFASTA proteins.faa \
     --only_fasta
 ```
-With `--only_fasta` the pipeline only downloads the referenced genomes, reformats the FASTA headers to `protein_id|specie_name|strain|isolate` and builds the tree. The HMM search, synteny analysis, iTOL files and taxonomy lookup are skipped, so `--cogs`, `--custom_hmm_profiles`, `--gene_order`, `--query_profile` and `--color_by_group` are ignored (a warning is printed if any of them is provided).
+With `--only_fasta` the pipeline only downloads the referenced genomes, reformats the FASTA headers to `protein_id|specie_name|strain|isolate` and builds the tree. The HMM search, synteny analysis, iTOL files, taxonomy lookup and final report are skipped, so `--cogs`, `--custom_hmm_profiles`, `--gene_order`, `--query_profile`, `--color_by_group` and `--report_modules` are ignored (a warning is printed if any of them is provided).
 
 ### Getting an NCBI API Key
 
@@ -266,6 +340,7 @@ With `--only_fasta` the pipeline only downloads the referenced genomes, reformat
 6. **Gene Mapping**: Maps protein IDs to locus tags and gene positions
 7. **Synteny Analysis**: Extracts syntenic contexts around the first COG of --cogs
 8. **Visualization**: Generates iTOL-compatible files for interactive visualization
+9. **Final Report**: Generates the HTML/TXT analysis report, tables and figures (unless `--no_report`, `--only_fasta` or `--no_taxonomy` is used)
 
 > With `--only_fasta` only steps 1-2 run (to build `formatted_headers.fasta`), plus the phylogenetic tree reconstruction (see `modules/make_tree.nf`).
 

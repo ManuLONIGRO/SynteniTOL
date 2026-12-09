@@ -111,6 +111,12 @@ if ls "$OUTDIR"/itol_*.txt >/dev/null 2>&1; then
     exit 1
 fi
 
+if ls "$OUTDIR"/syntenitol_report.* >/dev/null 2>&1; then
+    echo "FAIL: the final report was produced in --only_fasta mode:"
+    ls "$OUTDIR"/syntenitol_report.*
+    exit 1
+fi
+
 if [[ "$LOGS" =~ Missing\ --cogs ]]; then
     echo "FAIL: pipeline required --cogs despite --only_fasta"
     printf '%s\n' "$LOGS" | grep -i "missing --cogs"
