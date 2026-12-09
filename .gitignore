@@ -13,9 +13,17 @@ flowchart.dot
 flowchart.png
 trace.txt
 
-# Codigo
+# Notas
+a_realizar
+continuar.txt
+organismos_modelo.txt
+bin/clean_blast_hmm.py
+bin/filter_fasta_by_header.py
+bin/original_gene_phylo_distribution.py
+code/
+proximas_mejoras/
 
-analysis/
+# Codigo
 other_scripts/
 dataframe_domains.py
 low_resources.config
