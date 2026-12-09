@@ -28,6 +28,7 @@ include { generate_itol_files           } from './modules/generate_itol_files.nf
 include { reformat_fasta_headers        } from './modules/reformat_fasta_headers.nf'
 include { taxonomy_itol_files           } from './modules/taxonomy_itol_files.nf'
 include { make_tree                     } from './modules/make_tree.nf'
+include { generate_report               } from './modules/generate_report.nf'
 
 
 /*
@@ -48,6 +49,8 @@ workflow {
         'color_by_group',
         'no_taxonomy',
         'only_fasta',
+        'no_report',
+        'report_modules',
         'window',
         'base_name',
         'evalue',
@@ -86,13 +89,15 @@ workflow {
 
         Options:
         --inputFASTA       Input FASTA file with sequences from blastp results (mandatory)
-        --only_fasta       Only generate formatted_headers.fasta (and the tree); skip synteny analysis, HMM profiling and taxonomy. --cogs is not required in this mode. Other analysis parameters are ignored (warning printed)
+        --only_fasta       Only generate formatted_headers.fasta (and the tree); skip synteny analysis, HMM profiling, taxonomy and the final report. --cogs is not required in this mode. Other analysis parameters are ignored (warning printed)
         --cogs             Comma-separated list of COGs (e.g., COG1152,COG1795) (mandatory unless --only_fasta)
         --custom_hmm_profiles Optional comma-separated list of custom HMM profile paths (each path and profile name must be unique)
         --query_profile    Optional profile label to use as reference for inputFASTA (must exist in COGs/custom profiles)
         --gene_order       Optional comma-separated list defining the column order of itol_profiling.txt. Genes must exist in --cogs/--custom_hmm_profiles; missing genes are appended in CLI order (warning printed)
         --color_by_group   Optional parameter to color by group in iTOL files. (e.g. COG1229-COG1029,COG2218,COG2037 COG1229 and COG1029 will be in the same color) 
-        --no_taxonomy      Skip NCBI taxonomy lookup and taxonomic iTOL files (domain/phylum/class)
+        --no_taxonomy      Skip NCBI taxonomy lookup and taxonomic iTOL files (domain/phylum/class); the final report is also skipped
+        --no_report        Skip the final HTML/TXT report
+        --report_modules   Optional TSV file with user-defined module definitions for the final report
         --window           Genomic context window in bp on each side of the reference gene (default: 30000, minimum: 5000)
         --evalue           E-value threshold used in search/filtering steps (default: 1e-10)
         --outdir           Output directory (default: results/run_<timestamp>)
@@ -139,6 +144,16 @@ workflow {
         error "${RED}Invalid --window '${params.window}'. It must be an integer number of base pairs >= 5000 (default: 30000).${RESET}"
     }
 
+    // Optional module definitions for the final report. Validate the path only
+    // when the report will actually run; in modes that skip the report this
+    // parameter is ignored (and reported as such for --only_fasta).
+    if (!params.only_fasta && !params.no_taxonomy && !params.no_report && params.report_modules) {
+        def reportModulesFile = file(params.report_modules)
+        if (!reportModulesFile.exists()) {
+            error "${RED}The --report_modules file ${params.report_modules} doesn't exist.${RESET}"
+        }
+    }
+
     // Variables shared with the rest of the workflow (filled in the else
     // branch below). In --only_fasta mode they stay empty because the analysis
     // they drive (HMM search, synteny, iTOL files, taxonomy) is skipped.
@@ -149,7 +164,7 @@ workflow {
     def all_gene_labels = []
 
     if (params.only_fasta) {
-        def ignored_params = ['cogs','custom_hmm_profiles','query_profile','gene_order','color_by_group','no_taxonomy']
+        def ignored_params = ['cogs','custom_hmm_profiles','query_profile','gene_order','color_by_group','no_taxonomy','report_modules']
             .findAll { key -> params[key] }
         if (ignored_params) {
             log.warn "${YELLOW}Warning: --${ignored_params.join(' --')} is ignored in --only_fasta mode. Only formatted_headers.fasta and the tree will be generated.${RESET}"
@@ -258,6 +273,9 @@ workflow {
     new_formatHeaders_script_ch         = channel.fromPath('bin/new_formatHeaders_inputFASTA.py')
     _rename_no_assemblies_script_ch      = channel.fromPath('bin/rename_no_assemblies.py')
     taxonomy_itol_files_script_ch       = channel.fromPath('bin/taxonomy_itol_files.py')
+    report_script_ch                    = channel.fromPath('bin/report.py')
+    operon_script_ch                    = channel.fromPath('bin/operon_intergenic_distance.py')
+    color_palettes_script_ch            = channel.fromPath('bin/color_palettes.py')
 
 
     /////////////////////////////////////////////////////////////
@@ -411,8 +429,10 @@ workflow {
                                         .combine(efetch_results.protein_to_organism_map)
                                         .combine(evalue))
 
+    // Use the same ordered gene list as the iTOL profiling file so that the
+    // per-gene colours (assigned by list position) match across datasets.
     synteny_results_centered_on_fasta = generate_synteny_centered_on_fasta(
-                                    channel.value(cogs_csv)
+                                    channel.value(binary_genes_csv)
                                         .combine(all_genomes_dir)
                                         .combine(map_df)
                                         .combine(createFiles2Synteny_centered_on_fasta_script_ch)
@@ -458,4 +478,50 @@ workflow {
     }
 
     _maketree_results            = make_tree(formatted_fasta_ch, base_name)
+
+    // Final HTML/TXT report. It is generated by default, but only when the
+    // taxonomy and synteny analysis ran: --only_fasta and --no_taxonomy leave
+    // too little information for a useful report. Report failures are handled
+    // inside the process (warning + exit 0) so they never fail the pipeline.
+    if (!params.only_fasta && !params.no_taxonomy && !params.no_report) {
+        run_command_ch = channel.fromPath("${params.outdir}/run_command.txt")
+        synteny_log_ch = _itol_outputs.synteny_log
+            .map { logFile -> [ logFile ] }
+            .ifEmpty { [] }
+        report_modules_ch = params.report_modules
+            ? channel.fromPath(params.report_modules).map { modulesFile -> [ modulesFile ] }
+            : channel.of([])
+
+        _report_results = generate_report(
+            report_script_ch,
+            operon_script_ch,
+            color_palettes_script_ch,
+            _itol_outputs.itol_binary,
+            run_command_ch,
+            synteny_log_ch,
+            df_complete_ch,
+            taxonomy_info_results.taxonomy_tsv,
+            map_df,
+            _maketree_results.tree_nwk,
+            report_modules_ch
+        )
+
+        _report_results.report_status.view { statusFile ->
+            if (statusFile.text.trim().startsWith('FAILED')) {
+                log.warn "${YELLOW}Warning: report generation failed; see ${params.outdir}/syntenitol_report.log. The pipeline will continue.${RESET}"
+            }
+        }
+    } else if (params.only_fasta) {
+        log.info "${YELLOW}Skipping final report: --only_fasta mode does not contain enough data for a report.${RESET}"
+    } else if (params.no_taxonomy) {
+        if (params.report_modules) {
+            log.warn "${YELLOW}Warning: --report_modules is ignored because the final report is skipped by --no_taxonomy.${RESET}"
+        }
+        log.info "${YELLOW}Skipping final report: --no_taxonomy mode does not contain enough data for a report.${RESET}"
+    } else {
+        if (params.report_modules) {
+            log.warn "${YELLOW}Warning: --report_modules is ignored because the final report is skipped by --no_report.${RESET}"
+        }
+        log.info "${YELLOW}Skipping final report due to --no_report.${RESET}"
+    }
 }
